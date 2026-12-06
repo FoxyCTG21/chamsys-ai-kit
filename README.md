@@ -60,7 +60,7 @@ Herramientas MCP: `chamsys_search`, `chamsys_get_page`, `chamsys_list_products`.
 **Prueba rápida de calidad**
 
 ```powershell
-.venv\Scripts\python tests	ypical_queries.py   # 18 consultas típicas; debe dar 18/18
+.venv\Scripts\python tests/typical_queries.py   # 18 consultas típicas; debe dar 18/18
 ```
 
 **Registro MCP desde cualquier carpeta** (el servidor necesita encontrar el paquete y los datos):
