@@ -57,6 +57,18 @@ Herramientas MCP: `chamsys_search`, `chamsys_get_page`, `chamsys_list_products`.
 
 **Otras IA sin MCP** (ChatGPT, Gemini, etc.): pega `prompts/system-prompt.md` como instrucciones y dale acceso a `docs.chamsys.co.uk` o a `llms.txt`.
 
+**Prueba rápida de calidad**
+
+```powershell
+.venv\Scripts\python tests	ypical_queries.py   # 18 consultas típicas; debe dar 18/18
+```
+
+**Registro MCP desde cualquier carpeta** (el servidor necesita encontrar el paquete y los datos):
+
+```powershell
+claude mcp add chamsys-docs -s user -e "CHAMSYS_KB_DATA=<repo>\data" -e "PYTHONPATH=<repo>" -- "<repo>\.venv\Scripts\python.exe" -m chamsys_kb serve
+```
+
 ## Cómo está hecho
 
 `sitemap.xml` -> páginas Antora (`article.doc`) -> Markdown con enlaces absolutos -> troceado por encabezados -> FTS5 con ranking BM25 (título x6, encabezado x4, texto x1) y stemming. Si una sección existe en varias versiones, se muestra la más reciente salvo que pidas `-v`.

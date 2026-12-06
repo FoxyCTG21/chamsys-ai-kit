@@ -8,7 +8,7 @@ from .crawl import page_file
 from .index import parse_front_matter
 from .paths import DB_PATH
 
-STOP = set("a an the of to in on for and or is are how do does can i my with what which when where why it this that be as at by from".split())
+STOP = set("a an the of to in on for and or is are how do does can i my with what which when where why it this that be as at by from create make use using set add want need get new".split())
 
 
 @dataclass
@@ -44,7 +44,11 @@ def search(query: str, component: str | None = None, version: str | None = None,
     if version:
         where += " AND version = ?"
         params.append(version)
-    rows = []
+    def vkey(v: str):
+        return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
+
+    hits, seen = [], set()
+    # strict (all words) matches first, then looser (any word) to fill up to `limit`
     for mode in ("and", "or"):
         rows = db.execute(
             "SELECT title, heading, component, version, url, anchor, "
@@ -52,23 +56,17 @@ def search(query: str, component: str | None = None, version: str | None = None,
             f"FROM chunks WHERE chunks MATCH ?{where} ORDER BY s LIMIT ?",
             [_fts_query(query, mode), *params, limit * 8],
         ).fetchall()
-        if rows:
-            break
-    def vkey(v: str):
-        return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
-
-    # same section in several versions: keep the newest unless a version was requested
-    rows.sort(key=lambda r: (round(r[7], 4), tuple(-n for n in vkey(r[3]))))
-    hits, seen = [], set()
-    for title, heading, comp, ver, url, anchor, snip, s in rows:
-        full = f"{url}#{anchor}" if anchor else url
-        ident = (comp, title, heading) if not version else full
-        if ident in seen:
-            continue
-        seen.add(ident)
-        hits.append(Hit(title, heading, comp, ver, full, snip.replace("\n", " "), s))
-        if len(hits) == limit:
-            break
+        # same section in several versions: keep the newest unless a version was requested
+        rows.sort(key=lambda r: (round(r[7], 4), tuple(-n for n in vkey(r[3]))))
+        for title, heading, comp, ver, url, anchor, snip, s in rows:
+            full = f"{url}#{anchor}" if anchor else url
+            ident = (comp, title, heading) if not version else full
+            if ident in seen:
+                continue
+            seen.add(ident)
+            hits.append(Hit(title, heading, comp, ver, full, snip.replace(chr(10), " "), s))
+            if len(hits) == limit:
+                return hits
     return hits
 
 
