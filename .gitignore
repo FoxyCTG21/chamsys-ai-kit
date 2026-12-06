@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+# Downloaded ChamSys docs + index: (c) ChamSys Ltd, never commit
+data/
+crawl.log

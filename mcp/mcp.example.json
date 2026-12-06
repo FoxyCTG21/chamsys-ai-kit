@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "chamsys-docs": {
+      "command": "C:/path/to/chamsys-ai-kit/.venv/Scripts/python.exe",
+      "args": ["-m", "chamsys_kb", "serve"],
+      "cwd": "C:/path/to/chamsys-ai-kit",
+      "env": { "CHAMSYS_KB_DATA": "C:/path/to/chamsys-ai-kit/data" }
+    }
+  }
+}
