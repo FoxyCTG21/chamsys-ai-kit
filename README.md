@@ -61,7 +61,11 @@ Herramientas MCP: `chamsys_search`, `chamsys_get_page`, `chamsys_list_products`.
 
 ```powershell
 .venv\Scripts\python tests/typical_queries.py   # 18 consultas típicas; debe dar 18/18
+.venv\Scripts\python tests/carousel.py          # carrusel: 76 preguntas (ES/EN) en rondas de 10, por categoría
+.venv\Scripts\python tests/carousel.py -q --top 3   # solo fallos + resumen, criterio estricto (top 3)
 ```
+
+El banco de preguntas está en `tests/questions.json` (añade las tuyas: `q`, `cat`, `expect` = fragmentos esperados en la URL). El buscador entiende español básico (glosario ES→EN en `chamsys_kb/query.py`), infiere el producto si lo nombras ("QuickQ ...", "GeNetix ...") y reconoce preguntas de novedades/versiones ("novedades de la 1.9.7").
 
 **Registro MCP desde cualquier carpeta** (el servidor necesita encontrar el paquete y los datos):
 

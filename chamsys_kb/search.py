@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from .crawl import page_file
 from .index import parse_front_matter
 from .paths import DB_PATH
-
-STOP = set("a an the of to in on for and or is are how do does can i my with what which when where why it this that be as at by from create make use using set add want need get new".split())
+from .query import analyze
 
 
 @dataclass
@@ -28,15 +27,40 @@ def _connect() -> sqlite3.Connection:
     return sqlite3.connect(DB_PATH)
 
 
-def _fts_query(q: str, mode: str) -> str:
-    words = re.findall(r"[\w\-\.]+", q.lower())
-    toks = [t for t in words if t not in STOP] or re.findall(r"\w+", q.lower())
-    toks = ['"%s"' % t.replace('"', "") for t in toks]
+def _known(db: sqlite3.Connection, tok: str) -> bool:
+    """True if the token matches anything in the index (drops leftover non-English words)."""
+    try:
+        return db.execute("SELECT 1 FROM chunks WHERE chunks MATCH ? LIMIT 1", ['"%s"' % tok]).fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def _fts_query(tokens: list[str], mode: str) -> str:
+    toks = ['"%s"' % t.replace('"', "") for t in tokens]
     return (" AND " if mode == "and" else " OR ").join(toks)
 
 
-def search(query: str, component: str | None = None, version: str | None = None, limit: int = 6) -> list[Hit]:
-    db = _connect()
+def _vkey(v: str):
+    return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
+
+
+NOISE_URL = ("weee", "archive", "warranty", "fccp15", "edition-notes", "safetynotes")
+
+
+PREFERRED = ("magicq", "quickq")
+
+
+def _browse(db, component, url_like, limit):
+    """No topical words (e.g. 'MediaMaster release notes'): list the newest pages of the component."""
+    sql, params = "SELECT DISTINCT url, title, component, version FROM chunks WHERE component = ?", [component]
+    if url_like:
+        sql += " AND url LIKE ?"
+        params.append(url_like)
+    rows = sorted(db.execute(sql, params).fetchall(), reverse=True)
+    return [Hit(t, "", c, v, u, "", 0.0) for u, t, c, v in rows[:limit]]
+
+
+def _run(db, tokens, component, version, url_like, limit, change_intent):
     where, params = "", []
     if component:
         where += " AND component = ?"
@@ -44,29 +68,58 @@ def search(query: str, component: str | None = None, version: str | None = None,
     if version:
         where += " AND version = ?"
         params.append(version)
-    def vkey(v: str):
-        return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
-
+    if url_like:
+        where += " AND url LIKE ?"
+        params.append(url_like)
     hits, seen = [], set()
-    # strict (all words) matches first, then looser (any word) to fill up to `limit`
-    for mode in ("and", "or"):
-        rows = db.execute(
-            "SELECT title, heading, component, version, url, anchor, "
-            "snippet(chunks, 2, '[', ']', ' ... ', 40), bm25(chunks, 6.0, 4.0, 1.0) AS s "
-            f"FROM chunks WHERE chunks MATCH ?{where} ORDER BY s LIMIT ?",
-            [_fts_query(query, mode), *params, limit * 8],
-        ).fetchall()
-        # same section in several versions: keep the newest unless a version was requested
-        rows.sort(key=lambda r: (round(r[7], 4), tuple(-n for n in vkey(r[3]))))
-        for title, heading, comp, ver, url, anchor, snip, s in rows:
-            full = f"{url}#{anchor}" if anchor else url
-            ident = (comp, title, heading) if not version else full
-            if ident in seen:
-                continue
-            seen.add(ident)
-            hits.append(Hit(title, heading, comp, ver, full, snip.replace(chr(10), " "), s))
-            if len(hits) == limit:
-                return hits
+    sel = (
+        "SELECT title, heading, component, version, url, anchor, "
+        "snippet(chunks, 2, '[', ']', ' ... ', 40), bm25(chunks, 6.0, 4.0, 1.0) AS s, rowid "
+        f"FROM chunks WHERE chunks MATCH ?{where} ORDER BY s LIMIT ?"
+    )
+    # any-word matches, with a bonus for chunks that contain every word
+    rows = db.execute(sel, [_fts_query(tokens, "or"), *params, limit * 30]).fetchall()
+    strict = {r[8] for r in db.execute(sel, [_fts_query(tokens, "and"), *params, limit * 30]).fetchall()}
+    scored = []
+    for r in rows:
+        sc = r[7]
+        if r[8] in strict:
+            sc *= 1.3
+        # several query words in the page name/title => the page is about this topic
+        tw = [w for w in re.findall(r"\w+", r[0].lower()) if len(w) >= 2]
+        m = sum(1 for t in tokens if any(w.startswith(t[:5]) or t.startswith(w[:5]) for w in tw))
+        if m >= 2:
+            sc *= 1 + 0.3 * (m - 1)
+        # release notes and boilerplate pages are rarely what a how-to question wants
+        if (r[2].endswith("change-notes") and not change_intent) or any(n in r[4] for n in NOISE_URL):
+            sc *= 0.5
+        if not component and r[2] in PREFERRED:
+            sc *= 1.25  # no product named: the two main product lines win ties
+        scored.append((round(sc, 4), tuple(-n for n in _vkey(r[3])), r))
+    scored.sort(key=lambda x: (x[0], x[1]))
+    for sc, _, (title, heading, comp, ver, url, anchor, snip, _s, _id) in scored:
+        full = f"{url}#{anchor}" if anchor else url
+        ident = (comp, title, heading) if not version else full
+        if ident in seen:
+            continue
+        seen.add(ident)
+        hits.append(Hit(title, heading, comp, ver, full, snip.replace(chr(10), " "), sc))
+        if len(hits) == limit:
+            break
+    return hits
+
+
+def search(query: str, component: str | None = None, version: str | None = None, limit: int = 6) -> list[Hit]:
+    db = _connect()
+    a = analyze(query, component)
+    tokens = [t for t in a.tokens if _known(db, t)] or a.tokens
+    if not tokens and a.component:
+        return _browse(db, a.component, a.url_like, limit)
+    hits = _run(db, tokens, a.component, version, a.url_like, limit, a.change_intent)
+    if not hits and a.url_like:  # version page not found: relax the version filter
+        hits = _run(db, tokens, a.component, version, None, limit, a.change_intent)
+    if not hits and a.component and a.component != component:  # inferred filter too strict
+        hits = _run(db, tokens, component, version, None, limit, a.change_intent)
     return hits
 
 

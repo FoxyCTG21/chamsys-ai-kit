@@ -66,10 +66,13 @@ def build() -> int:
     n = 0
     for f in sorted(PAGES_DIR.rglob("*.md")):
         meta, body = parse_front_matter(f.read_text(encoding="utf-8"))
+        # page file name (e.g. FX_editor, touchosc, multi_console) is a strong topical signal
+        slug_words = re.sub(r"[-_]+", " ", f.stem)
+        title_idx = f"{meta.get('title', '')} {slug_words}".strip()
         for head, anchor, text in chunks(body):
             db.execute(
                 "INSERT INTO chunks VALUES (?,?,?,?,?,?,?)",
-                (meta.get("title", ""), head, text, meta.get("component", ""),
+                (title_idx, head, text, meta.get("component", ""),
                  meta.get("version", ""), meta.get("url", ""), anchor),
             )
             n += 1
